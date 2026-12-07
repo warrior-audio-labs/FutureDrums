@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="380" viewBox="0 0 360 380">
+  <rect width="360" height="380" fill="#1e1e1e"/>
+  <rect x="4" y="4" width="352" height="372" rx="4" fill="none" stroke="#666" stroke-width="1"/>
+  <text x="12" y="20" fill="#f0f0f0" font-family="Arial, sans-serif" font-size="14" font-weight="bold">Future Drums</text>
+  <text x="235" y="20" fill="#b0b0b0" font-family="Arial, sans-serif" font-size="9">Warrior Audio Labs</text>
+
+  <text x="12" y="38" fill="#d8d8d8" font-family="Arial, sans-serif" font-size="8">Voice editor: Select / Algorithm / Tune / Param 2 / Decay / Level</text>
+  <text x="12" y="80" fill="#d8d8d8" font-family="Arial, sans-serif" font-size="8">Assignable CV: Dest 1 Amt 1 Dest 2 Amt 2 Dest 3 Amt 3</text>
+
+  <text x="12" y="126" fill="#d8d8d8" font-family="Arial, sans-serif" font-size="8">Per-voice I/O: Trig V/Oct P2 CV Decay CV Assign 1-3 Out</text>
+  <text x="12" y="136" fill="#9a9a9a" font-family="Arial, sans-serif" font-size="7">Voices 1-8 top to bottom</text>
+
+  <text x="12" y="358" fill="#d8d8d8" font-family="Arial, sans-serif" font-size="8">Master: Saturation / Compressor / Master level / Output mode</text>
+  <text x="12" y="368" fill="#9a9a9a" font-family="Arial, sans-serif" font-size="7">Mix output (post-master)</text>
+</svg>

@@ -1,0 +1,27 @@
+{
+  "slug": "FutureDrums",
+  "name": "Future Drums",
+  "version": "2.0.0",
+  "license": "GPL-3.0-or-later",
+  "brand": "Warrior Audio Labs",
+  "author": "Warrior Audio Labs",
+  "authorEmail": "",
+  "authorUrl": "",
+  "pluginUrl": "",
+  "manualUrl": "",
+  "sourceUrl": "",
+  "donateUrl": "",
+  "changelogUrl": "",
+  "modules": [
+    {
+      "slug": "FutureDrums",
+      "name": "Future Drums",
+      "description": "Accessible 8-voice drum synthesizer inspired by Pico Drums 2 algorithms, with selectable algorithms per voice.",
+      "tags": [
+        "Drum",
+        "Synth voice",
+        "Digital"
+      ]
+    }
+  ]
+}
