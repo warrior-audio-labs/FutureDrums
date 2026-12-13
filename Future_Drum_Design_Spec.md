@@ -69,6 +69,7 @@ For each voice (1-8):
 - Contiguous functional groups in panel layout and RackAccess tab order.
 - No mouse-only or hidden-gesture-only important actions.
 - Selected-voice editor pattern (like DigiDreamDrums) for compact, accessible control.
+- A read-only status text field sits immediately after `Selected voice` and before `Algorithm` in tab order, announcing the selected voice and its algorithm (for example `Voice 3 (Space Snare)`). Editor parameter names are prefixed with their context (Selected voice ...) so announcements identify the edited voice even when jumped to directly; the per-voice `Level` is distinguished from `Master output level`.
 - Save/load all state in patch JSON; stable across machines.
 
 ## Suggested layout groups (contiguous)

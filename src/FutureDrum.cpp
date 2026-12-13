@@ -6,6 +6,15 @@
 
 static inline float clampf(float v, float a, float b) { return v < a ? a : (v > b ? b : v); }
 
+// Spoken selector value ("Voice 3") while the underlying param stays 0-7.
+struct SelectedVoiceQuantity : ParamQuantity {
+	std::string getDisplayValueString() override {
+		float v = getValue();
+		int n = std::isfinite(v) ? (int) std::round(clampf(v, 0.f, 7.f)) : 0;
+		return string::f("Voice %d", n + 1);
+	}
+};
+
 struct FutureDrums : Module {
 	static constexpr int VOICE_COUNT = 8;
 	static constexpr int ASSIGN_SLOTS = 3;
@@ -36,6 +45,8 @@ struct FutureDrums : Module {
 		float param2 = 0.5f;  // 0..1
 		float decay = 0.5f;   // 0..1
 		float level = 0.8f;   // 0..1
+		bool muted = false;
+		bool soloed = false;
 		int assignDest[ASSIGN_SLOTS] = {DEST_TUNE, DEST_PARAM2, DEST_DECAY};
 		float assignAmount[ASSIGN_SLOTS] = {0.f, 0.f, 0.f}; // -1..1
 	};
@@ -74,6 +85,8 @@ struct FutureDrums : Module {
 		COMPRESSOR_PARAM,
 		MASTER_LEVEL_PARAM,
 		OUTPUT_MODE_PARAM, // 0 pre-master dry, 1 post sat+comp
+		SELECTED_VOICE_MUTE_PARAM,
+		SELECTED_VOICE_SOLO_PARAM,
 		PARAMS_LEN
 	};
 
@@ -85,19 +98,20 @@ struct FutureDrums : Module {
 		ENUMS(ASSIGN1_CV_INPUT, VOICE_COUNT),
 		ENUMS(ASSIGN2_CV_INPUT, VOICE_COUNT),
 		ENUMS(ASSIGN3_CV_INPUT, VOICE_COUNT),
+		ENUMS(MUTE_CV_INPUT, VOICE_COUNT),
 		INPUTS_LEN
 	};
 
 	enum OutputId {
 		ENUMS(VOICE_OUTPUT, VOICE_COUNT),
 		MIX_OUTPUT,
+		POLY_OUTPUT,
 		OUTPUTS_LEN
 	};
 
 	enum LightId { LIGHTS_LEN };
 
 	int lastSelected = -1;
-	bool dataLoaded = false;
 
 	static const char* algorithmName(int a) {
 		switch (a) {
@@ -113,8 +127,18 @@ struct FutureDrums : Module {
 		}
 	}
 
-	static std::string voiceLabel(int i) {
-		return string::f("Voice %d (%s)", i + 1, algorithmName(i));
+	std::string voiceLabel(int i) const {
+		return string::f("Voice %d (%s)", i + 1, algorithmName(voices[i].algorithm));
+	}
+
+	std::string getStatusText() {
+		const VoiceState& v = voices[selectedVoice()];
+		std::string s = voiceLabel(selectedVoice());
+		if (v.muted)
+			s += ", muted";
+		if (v.soloed)
+			s += ", soloed";
+		return s;
 	}
 
 	int selectedVoice() {
@@ -124,28 +148,29 @@ struct FutureDrums : Module {
 	FutureDrums() {
 		config(PARAMS_LEN, INPUTS_LEN, OUTPUTS_LEN, LIGHTS_LEN);
 
-		configParam(SELECTED_VOICE_PARAM, 0.f, VOICE_COUNT - 1, 0.f, "Selected voice");
+		configParam<SelectedVoiceQuantity>(SELECTED_VOICE_PARAM, 0.f, VOICE_COUNT - 1, 0.f, "Selected voice");
 		paramQuantities[SELECTED_VOICE_PARAM]->snapEnabled = true;
-		if (auto* pq = paramQuantities[SELECTED_VOICE_PARAM]) pq->displayOffset = 1.f;
 
-		configSwitch(ALGORITHM_PARAM, 0.f, ALG_COUNT - 1, 0.f, "Algorithm", {
+		configSwitch(ALGORITHM_PARAM, 0.f, ALG_COUNT - 1, 0.f, "Selected voice algorithm", {
 			"Pulse Drum", "Fold Drum 1", "Complex Pulse Drum", "Complex Sine Drum",
 			"Space Snare", "Noise Crush", "Fold Drum 2", "Slap"
 		});
-		configParam(TUNE_PARAM, 0.f, 1.f, 0.5f, "Tune (Param 1)");
-		configParam(PARAM2_PARAM, 0.f, 1.f, 0.5f, "Param 2");
-		configParam(DECAY_PARAM, 0.f, 1.f, 0.5f, "Decay");
-		configParam(LEVEL_PARAM, 0.f, 1.f, 0.8f, "Level", "%", 0.f, 100.f);
+		configParam(TUNE_PARAM, 0.f, 1.f, 0.5f, "Selected voice tune", "%", 0.f, 100.f);
+		configParam(PARAM2_PARAM, 0.f, 1.f, 0.5f, "Selected voice param 2", "%", 0.f, 100.f);
+		configParam(DECAY_PARAM, 0.f, 1.f, 0.5f, "Selected voice decay", "%", 0.f, 100.f);
+		configParam(LEVEL_PARAM, 0.f, 1.f, 0.8f, "Selected voice level", "%", 0.f, 100.f);
+		configSwitch(SELECTED_VOICE_MUTE_PARAM, 0.f, 1.f, 0.f, "Selected voice mute", {"Off", "On"});
+		configSwitch(SELECTED_VOICE_SOLO_PARAM, 0.f, 1.f, 0.f, "Selected voice solo", {"Off", "On"});
 
-		configSwitch(ASSIGN_DEST1_PARAM, 0.f, DEST_COUNT - 1, DEST_TUNE, "Assignable CV 1 destination", {"Tune", "Param 2", "Decay", "Level"});
-		configParam(ASSIGN_AMT1_PARAM, -1.f, 1.f, 0.f, "Assignable CV 1 amount", "%", 0.f, 100.f);
-		configSwitch(ASSIGN_DEST2_PARAM, 0.f, DEST_COUNT - 1, DEST_PARAM2, "Assignable CV 2 destination", {"Tune", "Param 2", "Decay", "Level"});
-		configParam(ASSIGN_AMT2_PARAM, -1.f, 1.f, 0.f, "Assignable CV 2 amount", "%", 0.f, 100.f);
-		configSwitch(ASSIGN_DEST3_PARAM, 0.f, DEST_COUNT - 1, DEST_DECAY, "Assignable CV 3 destination", {"Tune", "Param 2", "Decay", "Level"});
-		configParam(ASSIGN_AMT3_PARAM, -1.f, 1.f, 0.f, "Assignable CV 3 amount", "%", 0.f, 100.f);
+		configSwitch(ASSIGN_DEST1_PARAM, 0.f, DEST_COUNT - 1, DEST_TUNE, "Selected voice assignable CV 1 destination", {"Tune", "Param 2", "Decay", "Level"});
+		configParam(ASSIGN_AMT1_PARAM, -1.f, 1.f, 0.f, "Selected voice assignable CV 1 amount", "%", 0.f, 100.f);
+		configSwitch(ASSIGN_DEST2_PARAM, 0.f, DEST_COUNT - 1, DEST_PARAM2, "Selected voice assignable CV 2 destination", {"Tune", "Param 2", "Decay", "Level"});
+		configParam(ASSIGN_AMT2_PARAM, -1.f, 1.f, 0.f, "Selected voice assignable CV 2 amount", "%", 0.f, 100.f);
+		configSwitch(ASSIGN_DEST3_PARAM, 0.f, DEST_COUNT - 1, DEST_DECAY, "Selected voice assignable CV 3 destination", {"Tune", "Param 2", "Decay", "Level"});
+		configParam(ASSIGN_AMT3_PARAM, -1.f, 1.f, 0.f, "Selected voice assignable CV 3 amount", "%", 0.f, 100.f);
 
-		configParam(SATURATION_PARAM, 0.f, 1.f, 0.f, "Saturation", "%", 0.f, 100.f);
-		configParam(COMPRESSOR_PARAM, 0.f, 1.f, 0.f, "Compressor", "%", 0.f, 100.f);
+		configParam(SATURATION_PARAM, 0.f, 1.f, 0.f, "Master saturation", "%", 0.f, 100.f);
+		configParam(COMPRESSOR_PARAM, 0.f, 1.f, 0.f, "Master compressor", "%", 0.f, 100.f);
 		configParam(MASTER_LEVEL_PARAM, 0.f, 2.f, 1.f, "Master output level", "%", 0.f, 100.f);
 		configSwitch(OUTPUT_MODE_PARAM, 0.f, 1.f, 0.f, "Voice output mode", {"Pre-master (dry)", "Post saturation and compressor"});
 
@@ -157,9 +182,12 @@ struct FutureDrums : Module {
 			configInput(ASSIGN1_CV_INPUT + i, string::f("Voice %d assignable CV 1 input", i + 1));
 			configInput(ASSIGN2_CV_INPUT + i, string::f("Voice %d assignable CV 2 input", i + 1));
 			configInput(ASSIGN3_CV_INPUT + i, string::f("Voice %d assignable CV 3 input", i + 1));
+			configInput(MUTE_CV_INPUT + i, string::f("Voice %d mute CV input", i + 1));
 			configOutput(VOICE_OUTPUT + i, string::f("Voice %d audio output", i + 1));
 		}
 		configOutput(MIX_OUTPUT, "Mono mix output");
+		configOutput(POLY_OUTPUT, "Polyphonic output");
+		outputs[POLY_OUTPUT].setChannels(VOICE_COUNT);
 
 		initVoices();
 	}
@@ -198,7 +226,6 @@ struct FutureDrums : Module {
 	void onReset() override {
 		Module::onReset();
 		initVoices();
-		dataLoaded = false;
 		lastSelected = -1;
 		params[SELECTED_VOICE_PARAM].setValue(0.f);
 		syncEditorFromVoice(0);
@@ -212,6 +239,8 @@ struct FutureDrums : Module {
 		params[PARAM2_PARAM].setValue(s.param2);
 		params[DECAY_PARAM].setValue(s.decay);
 		params[LEVEL_PARAM].setValue(s.level);
+		params[SELECTED_VOICE_MUTE_PARAM].setValue(s.muted ? 1.f : 0.f);
+		params[SELECTED_VOICE_SOLO_PARAM].setValue(s.soloed ? 1.f : 0.f);
 		params[ASSIGN_DEST1_PARAM].setValue((float)s.assignDest[0]);
 		params[ASSIGN_AMT1_PARAM].setValue(s.assignAmount[0]);
 		params[ASSIGN_DEST2_PARAM].setValue((float)s.assignDest[1]);
@@ -228,6 +257,8 @@ struct FutureDrums : Module {
 		s.param2 = clampf(params[PARAM2_PARAM].getValue(), 0.f, 1.f);
 		s.decay = clampf(params[DECAY_PARAM].getValue(), 0.f, 1.f);
 		s.level = clampf(params[LEVEL_PARAM].getValue(), 0.f, 1.f);
+		s.muted = params[SELECTED_VOICE_MUTE_PARAM].getValue() > 0.5f;
+		s.soloed = params[SELECTED_VOICE_SOLO_PARAM].getValue() > 0.5f;
 		s.assignDest[0] = clamp((int)std::round(params[ASSIGN_DEST1_PARAM].getValue()), 0, DEST_COUNT - 1);
 		s.assignAmount[0] = clampf(params[ASSIGN_AMT1_PARAM].getValue(), -1.f, 1.f);
 		s.assignDest[1] = clamp((int)std::round(params[ASSIGN_DEST2_PARAM].getValue()), 0, DEST_COUNT - 1);
@@ -267,6 +298,10 @@ struct FutureDrums : Module {
 		bool postMode = params[OUTPUT_MODE_PARAM].getValue() > 0.5f;
 
 		float mix = 0.f;
+
+		bool anySolo = false;
+		for (int i = 0; i < VOICE_COUNT; i++)
+			if (voices[i].soloed) anySolo = true;
 
 		for (int i = 0; i < VOICE_COUNT; i++) {
 			VoiceState& v = voices[i];
@@ -452,6 +487,11 @@ struct FutureDrums : Module {
 			}
 
 			sig = clampf(sig * lev * 5.f, -10.f, 10.f);
+			{
+				bool cvMuted = inputs[MUTE_CV_INPUT + i].getVoltage() >= 1.f;
+				bool audible = !v.muted && !cvMuted && (!anySolo || v.soloed);
+				if (!audible) sig = 0.f;
+			}
 
 			float dry = sig;
 			float processed = sig;
@@ -471,7 +511,9 @@ struct FutureDrums : Module {
 				processed = clampf(outv, -10.f, 10.f);
 			}
 
-			outputs[VOICE_OUTPUT + i].setVoltage(postMode ? processed : dry);
+			float voiceOut = postMode ? processed : dry;
+			outputs[VOICE_OUTPUT + i].setVoltage(voiceOut);
+			outputs[POLY_OUTPUT].setVoltage(voiceOut, i);
 			mix += processed; // mix is always post sat/comp
 		}
 
@@ -494,6 +536,8 @@ struct FutureDrums : Module {
 			json_object_set_new(vJ, "param2", json_real(voices[i].param2));
 			json_object_set_new(vJ, "decay", json_real(voices[i].decay));
 			json_object_set_new(vJ, "level", json_real(voices[i].level));
+			json_object_set_new(vJ, "muted", json_boolean(voices[i].muted));
+			json_object_set_new(vJ, "soloed", json_boolean(voices[i].soloed));
 			json_t* destsJ = json_array();
 			json_t* amtsJ = json_array();
 			for (int s = 0; s < ASSIGN_SLOTS; s++) {
@@ -523,6 +567,8 @@ struct FutureDrums : Module {
 				x = json_object_get(vJ, "param2"); if (x && (json_is_real(x) || json_is_integer(x))) v.param2 = clampf((float)json_number_value(x), 0.f, 1.f);
 				x = json_object_get(vJ, "decay"); if (x && (json_is_real(x) || json_is_integer(x))) v.decay = clampf((float)json_number_value(x), 0.f, 1.f);
 				x = json_object_get(vJ, "level"); if (x && (json_is_real(x) || json_is_integer(x))) v.level = clampf((float)json_number_value(x), 0.f, 1.f);
+				x = json_object_get(vJ, "muted"); if (x && json_is_boolean(x)) v.muted = json_boolean_value(x);
+				x = json_object_get(vJ, "soloed"); if (x && json_is_boolean(x)) v.soloed = json_boolean_value(x);
 				json_t* destsJ = json_object_get(vJ, "assignDest");
 				json_t* amtsJ = json_object_get(vJ, "assignAmount");
 				for (int sIdx = 0; sIdx < ASSIGN_SLOTS; sIdx++) {
@@ -537,13 +583,44 @@ struct FutureDrums : Module {
 				}
 			}
 		}
-		dataLoaded = true;
 		lastSelected = -1;
 	}
 };
 
+struct ReadOnlyTextField : ui::TextField {
+	std::string lockedText;
+
+	void setLockedText(const std::string& s) {
+		if (lockedText == s)
+			return;
+		lockedText = s;
+		setText(s);
+	}
+
+	void step() override {
+		if (text != lockedText)
+			setText(lockedText);
+		ui::TextField::step();
+	}
+
+	void onSelectText(const SelectTextEvent& e) override {
+		(void) e;
+	}
+};
+
 struct FutureDrumsWidget : ModuleWidget {
+	ReadOnlyTextField* statusField = NULL;
+	FutureDrums* futureModule = NULL;
+	struct VoiceClipboard {
+		bool has = false;
+		FutureDrums::VoiceState voice;
+	};
+	static VoiceClipboard& clipboard() {
+		static VoiceClipboard c;
+		return c;
+	}
 	FutureDrumsWidget(FutureDrums* module) {
+		futureModule = module;
 		setModule(module);
 		setPanel(createPanel(asset::plugin(pluginInstance, "res/FutureDrums.svg")));
 
@@ -556,23 +633,34 @@ struct FutureDrumsWidget : ModuleWidget {
 
 		// Group 1: Voice selection / editor
 		addParam(createParamCentered<RoundBlackSnapKnob>(Vec(x1, 55.f), module, FutureDrums::SELECTED_VOICE_PARAM));
-		addParam(createParamCentered<RoundBlackSnapKnob>(Vec(x2, 55.f), module, FutureDrums::ALGORITHM_PARAM));
-		addParam(createParamCentered<RoundBlackKnob>(Vec(x3, 55.f), module, FutureDrums::TUNE_PARAM));
-		addParam(createParamCentered<RoundBlackKnob>(Vec(x4, 55.f), module, FutureDrums::PARAM2_PARAM));
-		addParam(createParamCentered<RoundBlackKnob>(Vec(x5, 55.f), module, FutureDrums::DECAY_PARAM));
-		addParam(createParamCentered<RoundBlackKnob>(Vec(x6, 55.f), module, FutureDrums::LEVEL_PARAM));
+
+		// Selected-voice status (tabbable read-only text field, in the
+		// empty top-right area right of the editor row).
+		statusField = createWidget<ReadOnlyTextField>(Vec(65.f, 44.f));
+		statusField->box.size = Vec(92.f, 22.f);
+		statusField->placeholder = "Selected voice";
+		statusField->setLockedText(module ? module->getStatusText() : "Voice 1 (Pulse Drum)");
+		addChild(statusField);
+
+		addParam(createParamCentered<RoundBlackSnapKnob>(Vec(x2, 95.f), module, FutureDrums::ALGORITHM_PARAM));
+		addParam(createParamCentered<RoundBlackKnob>(Vec(x3, 95.f), module, FutureDrums::TUNE_PARAM));
+		addParam(createParamCentered<RoundBlackKnob>(Vec(x4, 95.f), module, FutureDrums::PARAM2_PARAM));
+		addParam(createParamCentered<RoundBlackKnob>(Vec(x5, 95.f), module, FutureDrums::DECAY_PARAM));
+		addParam(createParamCentered<RoundBlackKnob>(Vec(x6, 95.f), module, FutureDrums::LEVEL_PARAM));
+		addParam(createParamCentered<CKSS>(Vec(x7, 95.f), module, FutureDrums::SELECTED_VOICE_MUTE_PARAM));
+		addParam(createParamCentered<CKSS>(Vec(x8, 95.f), module, FutureDrums::SELECTED_VOICE_SOLO_PARAM));
 
 		// Group 2: Assignable CV slots
-		addParam(createParamCentered<RoundBlackSnapKnob>(Vec(x1, 95.f), module, FutureDrums::ASSIGN_DEST1_PARAM));
-		addParam(createParamCentered<RoundBlackKnob>(Vec(x2, 95.f), module, FutureDrums::ASSIGN_AMT1_PARAM));
-		addParam(createParamCentered<RoundBlackSnapKnob>(Vec(x3, 95.f), module, FutureDrums::ASSIGN_DEST2_PARAM));
-		addParam(createParamCentered<RoundBlackKnob>(Vec(x4, 95.f), module, FutureDrums::ASSIGN_AMT2_PARAM));
-		addParam(createParamCentered<RoundBlackSnapKnob>(Vec(x5, 95.f), module, FutureDrums::ASSIGN_DEST3_PARAM));
-		addParam(createParamCentered<RoundBlackKnob>(Vec(x6, 95.f), module, FutureDrums::ASSIGN_AMT3_PARAM));
+		addParam(createParamCentered<RoundBlackSnapKnob>(Vec(x1, 131.f), module, FutureDrums::ASSIGN_DEST1_PARAM));
+		addParam(createParamCentered<RoundBlackKnob>(Vec(x2, 131.f), module, FutureDrums::ASSIGN_AMT1_PARAM));
+		addParam(createParamCentered<RoundBlackSnapKnob>(Vec(x3, 131.f), module, FutureDrums::ASSIGN_DEST2_PARAM));
+		addParam(createParamCentered<RoundBlackKnob>(Vec(x4, 131.f), module, FutureDrums::ASSIGN_AMT2_PARAM));
+		addParam(createParamCentered<RoundBlackSnapKnob>(Vec(x5, 131.f), module, FutureDrums::ASSIGN_DEST3_PARAM));
+		addParam(createParamCentered<RoundBlackKnob>(Vec(x6, 131.f), module, FutureDrums::ASSIGN_AMT3_PARAM));
 
 		// Group 3: Per-voice I/O blocks (contiguous per voice)
 		for (int i = 0; i < FutureDrums::VOICE_COUNT; i++) {
-			float y = 140.f + i * 28.f;
+			float y = 171.f + i * 22.f;
 			addInput(createInputCentered<PJ301MPort>(Vec(x1, y), module, FutureDrums::TRIG_INPUT + i));
 			addInput(createInputCentered<PJ301MPort>(Vec(x2, y), module, FutureDrums::VOCT_INPUT + i));
 			addInput(createInputCentered<PJ301MPort>(Vec(x3, y), module, FutureDrums::PARAM2_CV_INPUT + i));
@@ -580,24 +668,55 @@ struct FutureDrumsWidget : ModuleWidget {
 			addInput(createInputCentered<PJ301MPort>(Vec(x5, y), module, FutureDrums::ASSIGN1_CV_INPUT + i));
 			addInput(createInputCentered<PJ301MPort>(Vec(x6, y), module, FutureDrums::ASSIGN2_CV_INPUT + i));
 			addInput(createInputCentered<PJ301MPort>(Vec(x7, y), module, FutureDrums::ASSIGN3_CV_INPUT + i));
-			addOutput(createOutputCentered<PJ301MPort>(Vec(x8, y), module, FutureDrums::VOICE_OUTPUT + i));
+			addInput(createInputCentered<PJ301MPort>(Vec(x8, y), module, FutureDrums::MUTE_CV_INPUT + i));
+			addOutput(createOutputCentered<PJ301MPort>(Vec(355.f, y), module, FutureDrums::VOICE_OUTPUT + i));
 		}
 
-		// Group 4: Master/processing
-		float my = 372.f;
+		// Group 4: Master/processing/output
+		float my = 352.f;
 		addParam(createParamCentered<RoundBlackKnob>(Vec(x1, my), module, FutureDrums::SATURATION_PARAM));
 		addParam(createParamCentered<RoundBlackKnob>(Vec(x2, my), module, FutureDrums::COMPRESSOR_PARAM));
 		addParam(createParamCentered<RoundBlackKnob>(Vec(x3, my), module, FutureDrums::MASTER_LEVEL_PARAM));
 		addParam(createParamCentered<CKSS>(Vec(x4, my), module, FutureDrums::OUTPUT_MODE_PARAM));
-
-		// Group 5: Mix output
+		addOutput(createOutputCentered<PJ301MPort>(Vec(x5, my), module, FutureDrums::POLY_OUTPUT));
 		addOutput(createOutputCentered<PJ301MPort>(Vec(x8, my), module, FutureDrums::MIX_OUTPUT));
+	}
+
+	void step() override {
+		ModuleWidget::step();
+		if (statusField && futureModule) {
+			std::string s = futureModule->getStatusText();
+			if (s != statusField->lockedText)
+				statusField->setLockedText(s);
+		}
 	}
 
 	void appendContextMenu(Menu* menu) override {
 		FutureDrums* m = dynamic_cast<FutureDrums*>(module);
 		if (!m) return;
 		menu->addChild(new MenuSeparator);
+		menu->addChild(createMenuItem("Copy selected voice", "", [=]() {
+			int src = m->selectedVoice();
+			m->applyEditorToVoice(src);
+			clipboard().voice = m->voices[src];
+			clipboard().has = true;
+		}));
+		menu->addChild(createMenuItem("Cut selected voice", "", [=]() {
+			int v = m->selectedVoice();
+			m->applyEditorToVoice(v);
+			clipboard().voice = m->voices[v];
+			clipboard().has = true;
+			int alg = m->voices[v].algorithm;
+			FutureDrums::setAlgorithmDefaults(m->voices[v], alg);
+			m->syncEditorFromVoice(v);
+		}));
+		menu->addChild(createMenuItem("Paste to selected voice", "", [=]() {
+			if (!clipboard().has) return;
+			int v = m->selectedVoice();
+			m->applyEditorToVoice(v);
+			m->voices[v] = clipboard().voice;
+			m->syncEditorFromVoice(v);
+		}));
 		menu->addChild(createMenuItem("Copy selected voice settings to all voices", "", [=]() {
 			int src = m->selectedVoice();
 			m->applyEditorToVoice(src);
