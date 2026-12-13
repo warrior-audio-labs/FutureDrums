@@ -1,10 +1,6 @@
 # Future Drums
 
-<!-- OWNER DESCRIPTION TEXT GOES HERE: the module owner will type/paste the
-     description of what this module is. The agent replaces this comment block
-     with that verbatim text. Everything below is written by the agent. -->
-
-_Placeholder — module description to be supplied by the owner._
+This is Future Drums, a digital drum machine plug-in for VCV rack. I always wanted access to a few forms of drum synthesis, this being inspired by one of them. When VCV rack became accessible, and after making DigiDream drums, I thought I'd try to make this as well. This is the result of that. This plugin is 100% compatible with the Rack Access accessibility solution and should be 100% usable by those blind users using screen readers. It was vibe-coded with AI, Opencode specifically. I am not a software developer and do not claim to be. If you are a user, then feel free to enjoy the plugin and report any issues or errors you may have. And if you are a developer, then feel free to make any contributions you feel that would improve this project and submit those contributions for review.
 
 An accessible 8-voice drum synthesizer for VCV Rack, inspired by Erica Synths
 Pico Drums 2 algorithms and built RackAccess-first around a selected-voice
